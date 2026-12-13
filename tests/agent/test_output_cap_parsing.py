@@ -250,3 +250,27 @@ class TestParseOpenAiCompletionSplit:
                "(5000 in the messages, 1000 in the completion). Please reduce the length of the messages or completion.")
         assert parse_available_output_tokens_from_error(msg) is None
         assert not is_output_cap_error(msg)
+
+
+class TestParseLoomStoredTokensBudget:
+    """loom-serve states the window, the measured input and the reserved ``max_tokens`` in one 400. The
+    transcript fits; only the output reservation overflows, so the cap shrinks and nothing is compressed."""
+
+    _REAL = (
+        "request exceeds the available context size of 131072 tokens: 67964 input tokens and "
+        "max_tokens=65536 require 133499 stored tokens; compact history or lower max_tokens"
+    )
+
+    @pytest.mark.parametrize("msg", [
+        _REAL,
+        "HTTP 400: " + _REAL,
+        "Error code: 400 - {'error': {'message': '" + _REAL + "', 'type': 'loom_request_error', "
+        "'code': 'OUT_OF_RANGE'}}",
+    ])
+    def test_available_output_is_window_minus_input(self, msg):
+        assert parse_available_output_tokens_from_error(msg) == 131072 - 67964
+
+    def test_input_alone_over_window_routes_to_compression(self):
+        msg = ("request exceeds the available context size of 131072 tokens: 140000 input tokens and "
+               "max_tokens=65536 require 205536 stored tokens; compact history or lower max_tokens")
+        assert parse_available_output_tokens_from_error(msg) is None

@@ -1294,6 +1294,11 @@ def parse_available_output_tokens_from_error(error_msg: str) -> Optional[int]:
     _m_sglang = _sglang_window_and_input(error_lower)
     if _m_sglang and _m_sglang[0] - _m_sglang[1] >= 1:
         return _m_sglang[0] - _m_sglang[1]
+    # loom-serve: "request exceeds the available context size of 131072 tokens: 67964 input tokens and
+    # max_tokens=65536 require 133499 stored tokens" -> window - input (None when the input alone overflows).
+    _m_stored = _stored_budget_window_and_input(error_lower)
+    if _m_stored and _m_stored[0] - _m_stored[1] >= 1:
+        return _m_stored[0] - _m_stored[1]
     # vLLM: window and prompt both in TOKENS; available = window - input (None when the input alone
     # overflows -> compress). When max_tokens is the BINDING constraint vLLM reports "at least N input
     # tokens" with N == window + 1 - requested_output, so window - N == requested_output - 1 and each
@@ -1339,7 +1344,7 @@ _PARSEABLE_OUTPUT_CAP_SIGNALS = (
     ("range of max_tokens should be",), ("exceeds model", "maximum output tokens"),
     ("output limit",), ("max_tokens", "maximum allowed number of output tokens"),
     ("max_tokens is too large", "supports at most"), ("tokens from the input messages", "tokens for the completion"),
-    ("limited to",),
+    ("limited to",), ("input tokens and max_tokens=", "stored tokens"),
 )
 
 
@@ -1347,6 +1352,14 @@ def _sglang_window_and_input(error_lower: str) -> Optional[tuple[int, int]]:
     """``(window, input_tokens)`` from SGLang's wording, else None; both figures are explicit there."""
     _m_ctx = re.search(r'maximum context length of (\d+)\s*token', error_lower)
     _m_in = re.search(r'(\d+)\s*tokens from the input messages', error_lower)
+    return (int(_m_ctx.group(1)), int(_m_in.group(1))) if _m_ctx and _m_in else None
+
+
+def _stored_budget_window_and_input(error_lower: str) -> Optional[tuple[int, int]]:
+    """``(window, input_tokens)`` from loom-serve's "N input tokens and max_tokens=M require K stored
+    tokens" wording, else None; the window and the measured input are both explicit."""
+    _m_ctx = re.search(r'available context size of (\d+)\s*token', error_lower)
+    _m_in = re.search(r'(\d+)\s*input tokens and max_tokens=\d+ require \d+ stored tokens', error_lower)
     return (int(_m_ctx.group(1)), int(_m_in.group(1))) if _m_ctx and _m_in else None
 
 

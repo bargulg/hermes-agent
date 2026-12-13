@@ -314,6 +314,11 @@ def _clamp_output_cap(st: _Recovery, _retry: TurnRetryState, available_out: int,
         # Local estimate can overshoot; fall back to the provider-reported budget.
         safe_out = max(1, available_out - 64)
     agent._ephemeral_max_output_tokens = safe_out
+    logger.info(
+        "%sOutput cap clamped after provider overflow: retrying with max_tokens=%d "
+        "(provider_available=%d, estimated_request_tokens=%d, context_length=%d)",
+        agent.log_prefix, safe_out, available_out, request_input_estimate, old_ctx,
+    )
     agent._buffer_vprint(
         f"⚠️  Output cap too large for current prompt — retrying with max_tokens={safe_out:,} "
         f"(provider_available={available_out:,}, estimated_request_tokens={request_input_estimate:,}; "

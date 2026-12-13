@@ -20,6 +20,7 @@ from agent.conversation_compression import (
     COMPRESSION_RETRY_TOO_LARGE_STATUS_TEMPLATE, compression_blocked_transiently,
     compression_skipped_due_to_lock, context_compression_timed_out,
 )
+from agent.context_compressor import _TERMINAL_SUMMARY_FAILURES
 from agent.error_classifier import FailoverReason
 from agent.message_sanitization import serialized_messages_bytes
 from agent.model_metadata import (
@@ -42,19 +43,25 @@ _UNEXPLAINED_REJECTION_FRACTION = 0.5
 _MINIMAX_ANTHROPIC_URLS = ("https://api.minimax.io/anthropic", "https://api.minimaxi.com/anthropic")
 
 
-def _summary_server_failure_aborted(agent: Any, *, correlated_only: bool = False) -> bool:
-    """True when THIS compression pass aborted on a transient summary-route server error
-    (``correlated_only``: only when attempt telemetry proves it)."""
+def _summary_failure_aborted(agent: Any, *, correlated_only: bool = False) -> bool:
+    """True when THIS compression pass aborted because the summary route failed in a way that says
+    nothing about the transcript (server error, empty/truncated body, network, overload). The abort
+    preserved every message, so the turn defers instead of ending ``compression_exhausted`` (which
+    the gateway turns into a session reset). Auth/quota aborts stay terminal.
+    (``correlated_only``: only when attempt telemetry proves it.)"""
     compressor = getattr(agent, "context_compressor", None)
-    if (
-        getattr(compressor, "_last_compress_aborted", False) is not True
-        or getattr(compressor, "_last_summary_server_failure", False) is not True
-    ):
+    if getattr(compressor, "_last_compress_aborted", False) is not True:
+        return False
+    classes = {
+        failure_class for flag, failure_class, _ in _TERMINAL_SUMMARY_FAILURES
+        if failure_class != "summary_auth_failure" and getattr(compressor, flag, False) is True
+    }
+    if not classes:
         return False
     attempt_id = getattr(agent, "_compression_attempt_id", None)
     telemetry = getattr(compressor, "_last_compression_telemetry", None)
     if isinstance(attempt_id, str) and isinstance(telemetry, dict):
-        return telemetry.get("attempt_id") == attempt_id and telemetry.get("failure_class") == "summary_server_failure"
+        return telemetry.get("attempt_id") == attempt_id and telemetry.get("failure_class") in classes
     return not correlated_only
 
 
@@ -177,7 +184,7 @@ class _Recovery(OverflowVerdict):
         same, deferred = self.messages is before, None
         if same and compression_skipped_due_to_lock(agent):
             deferred = _compression_deferred_result(agent, self.messages, self.api_call_count)
-        elif (same and compression_blocked_transiently(agent)) or _summary_server_failure_aborted(
+        elif (same and compression_blocked_transiently(agent)) or _summary_failure_aborted(
             agent, correlated_only=not same,
         ):
             deferred = _compression_deferred_result(
